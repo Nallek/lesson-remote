@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Lesson Remote</title>
+<!-- The phone's screen: scanning the QR code on a lesson (📱) opens this page in Chrome on the phone. It talks Bluetooth to
+     Phone Remote.exe on the computer and to nothing else: the rule below lets it fetch nothing and send nothing. No lesson and no name is in it.
+     Messages are described at the top of ..\pc\PhoneRemote.cs. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#14171b"><link rel="icon" href="data:,">
+<style>
+  :root { --bg: #14171b; --card: #20252b; --line: #353c45; --text: #f2f4f6; --dim: #a9b2bc; --accent: #2f7de1; --good: #4cc38a; --warn: #f0b429; --bad: #e5534b; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text); font: 16px/1.3 system-ui, sans-serif; overflow: hidden; user-select: none; -webkit-user-select: none; }
+  [hidden] { display: none !important; }
+  button { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 12px; min-height: 48px; padding: 8px 12px; }
+  button:active { background: #38424e; }
+  button:disabled { opacity: .35; }
+  #app { height: 100%; height: 100dvh; display: flex; flex-direction: column; }
+  #top { padding: 10px 14px 8px; border-bottom: 1px solid var(--line); }
+  #line { display: flex; justify-content: space-between; gap: 10px; color: var(--dim); font-size: 13px; }
+  #title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #chip { flex: none; } #chip.ok { color: var(--good); } #chip.wait { color: var(--warn); }
+  #now { font-size: 20px; font-weight: 600; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #page { color: var(--dim); font-size: 14px; min-height: 18px; }
+  #list { flex: 1; overflow-y: auto; padding: 10px 12px; }
+  h2 { font-size: 13px; font-weight: 600; color: var(--dim); margin: 12px 2px 6px; } h2:first-child { margin-top: 0; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .grid button { text-align: left; font-size: 15px; line-height: 1.2; min-height: 54px; overflow-wrap: anywhere; }
+  .grid button.on { background: var(--accent); border-color: var(--accent); }
+  #bar { border-top: 1px solid var(--line); padding: 8px 12px 12px; display: grid; gap: 8px; }
+  .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+  .row button { padding: 6px 4px; font-size: 15px; }
+  .row button.on { background: var(--accent); border-color: var(--accent); } .row button.hot { background: var(--bad); border-color: var(--bad); }
+  #nav { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
+  #nav button { min-height: 92px; font-size: 20px; } #next { font-size: 28px; font-weight: 700; background: var(--accent); border-color: var(--accent); }
+  #app.off #list, #app.off #bar { opacity: .4; }
+  #cover { position: fixed; inset: 0; background: var(--bg); display: grid; place-content: center; justify-items: center; gap: 16px; padding: 28px; text-align: center; }
+  #cover h1 { font-size: 24px; margin: 0; } #cover p { margin: 0; color: var(--dim); font-size: 17px; max-width: 22em; }
+  #cover .go { background: var(--accent); border-color: var(--accent); font-size: 18px; min-width: 200px; min-height: 58px; }
+  #code { width: 230px; font: 700 40px/1.2 system-ui; letter-spacing: 6px; text-align: center; color: var(--text); background: var(--card); border: 2px solid var(--line); border-radius: 12px; padding: 10px 4px; }
+  #err { color: #ff8d86; min-height: 22px; font-size: 16px; }
+</style>
+</head>
+<body>
+<div id="app" class="off">
+  <div id="top"><div id="line"><span id="title"></span><span id="chip"></span></div><div id="now"></div><div id="page"></div></div>
+  <div id="list"></div>
+  <div id="bar">
+    <div class="row" id="timer"></div>
+    <div class="row" id="media"></div>
+    <div class="row" id="screen"></div>
+    <div id="nav"><button id="back">◀ Back</button><button id="next">Next ▶</button></div>
+  </div>
+</div>
+<div id="cover"></div>
+<script>
+(function () {
+  'use strict';
+  // N: how the screen reaches the computer. Here Bluetooth from Chrome; the Android app and the tests bring their own.
+  const N = window.N || (function () {
+    const uuid = (n) => '6b1f000' + n + '-5c3a-4d0e-9a57-1e55000b0a01', enc = new TextEncoder(), dec = new TextDecoder();
+    const hex = (b) => Array.from(new Uint8Array(b), x => x.toString(16).padStart(2, '0')).join(''), random = (n) => hex(crypto.getRandomValues(new Uint8Array(n)));
+    const unhex = (s) => new Uint8Array(s.match(/../g).map(x => parseInt(x, 16)));
+    const kept = (k) => { try { return localStorage.getItem('remote-' + k) || ''; } catch (e) { return ''; } };
+    const keep = (k, v) => { try { if (v) localStorage.setItem('remote-' + k, v); else localStorage.removeItem('remote-' + k); } catch (e) { /* private tab: the code is needed every time */ } };
+    const tabs = window.BroadcastChannel ? new BroadcastChannel('lesson-remote') : null;
+    let dev = null, cmd = null, nonce = '', inside = false, active = false, run = 0, parts = [], heard = 0, since = 0, jobs = Promise.resolve(), waiting = 0, again = 0;
+    let trying = null, scanned = '', name = 'Phone', lock = null, asked = 0, took = ''; // scanned: the code that came with the QR code, used once
+
+    function takeCode() { const m = /^#(\d{6})$/.exec(location.hash); if (m) { scanned = m[1]; history.replaceState(null, '', location.pathname + location.search); } }
+
+    async function pick() { // Chrome only shows its list after a tap
+      let d;
+      try { d = await navigator.bluetooth.requestDevice({ filters: [{ services: [uuid(1)] }] }); }
+      catch (e) { R.link('start', e.name === 'NotFoundError' ? 'none' : 'Bluetooth said: ' + (e.message || e.name)); return; }
+      if (dev !== d) { if (dev) dev.removeEventListener('gattserverdisconnected', lost); dev = d; dev.addEventListener('gattserverdisconnected', lost); }
+      if (tabs) tabs.postMessage('mine');
+      since = Date.now(); open();
+    }
+    async function open() {
+      const me = ++run; clearTimeout(again); active = true; inside = false; cmd = null; nonce = ''; parts = []; jobs = Promise.resolve(); waiting = 0;
+      R.link('searching');
+      setTimeout(() => { if (me === run && !nonce) retry(); }, 15000);
+      try {
+        const g = await dev.gatt.connect(); if (me !== run) return;
+        const s = await g.getPrimaryService(uuid(1)), c = await s.getCharacteristic(uuid(2)), o = await s.getCharacteristic(uuid(3)); if (me !== run) return;
+        o.addEventListener('characteristicvaluechanged', (e) => { if (me === run) { const v = e.target.value; piece(new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice()); } });
+        await o.startNotifications(); if (me !== run) return;
+        cmd = c; if (nonce) hello(); else write('G'); // the computer greets a new phone by itself, but not a second tab
+      } catch (e) { if (me === run) retry(); }
+    }
+    function close() { run++; active = inside = false; cmd = null; clearTimeout(again); try { if (dev) dev.gatt.disconnect(); } catch (e) { /* it was not connected */ } }
+    function retry() {
+      if (inside) since = Date.now();
+      close(); if (document.hidden) return; // tried again when somebody looks
+      if (Date.now() - since > 40000) { R.lesson(null); R.link('start', 'lost'); return; }
+      R.link('searching'); again = setTimeout(open, 800);
+    }
+    function lost() { if (active) retry(); }
+    function write(m) { // one at a time; a jammed link must not replay old presses
+      if (!cmd || waiting > 8) return;
+      const c = cmd, me = run; waiting++;
+      jobs = jobs.then(() => me === run ? c.writeValueWithResponse(enc.encode(m)) : null).then(() => { if (me === run) waiting--; }, () => { if (me === run) retry(); });
+    }
+    function piece(v) { // first byte: 1 = first piece, 2 = last piece
+      if (!v.length) return;
+      heard = Date.now(); if (v[0] & 1) parts = [];
+      parts.push(v.subarray(1)); if (!(v[0] & 2)) return;
+      const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { all.set(p, at); at += p.length; } parts = [];
+      const m = dec.decode(all), t = m[0], body = m.slice(1);
+      if (t === 'A') { if (body !== nonce) { nonce = body; if (cmd) hello(); } }
+      else if (t === 'O') { if (trying) { keep('id', trying.id); keep('key', trying.key); trying = null; } scanned = ''; inside = true; R.link('in'); awake(); }
+      else if (t === 'L') R.lesson(body);
+      else if (t === 'S') R.state(body);
+      else if (t === 'N') R.lesson(null);
+      else if (t === '!') took = Math.min(9999, Date.now() - asked);
+      else if (t === 'X') refused(body);
+    }
+    async function hello() { // who we are: the key from last time, or the code from the QR code
+      const me = run, key = kept('key');
+      if (!key) { if (scanned) pair(scanned); else R.link('code'); return; }
+      const k = await crypto.subtle.importKey('raw', unhex(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), proof = hex(await crypto.subtle.sign('HMAC', k, enc.encode(nonce)));
+      if (me === run) write('H' + kept('id') + ':' + proof);
+    }
+    function pair(code) {
+      scanned = ''; if (!nonce || !cmd) { scanned = code; return; }
+      trying = { id: random(8), key: random(16) }; write('P' + code + ':' + trying.id + ':' + trying.key + ':' + name);
+    }
+    function refused(why) { // a wrong or old code, or the computer has forgotten this phone
+      inside = false; trying = null; keep('id'); keep('key'); R.lesson(null);
+      if (why === 'unknown' && scanned) pair(scanned); else R.link('code', why === 'code' ? 'badcode' : why === 'closed' ? 'closed' : '');
+    }
+    function check() { // is the computer still answering?
+      if (!inside || document.hidden) return;
+      const me = run, t = asked = Date.now(); write('?' + took); // and how long the last answer took: the computer logs it
+      setTimeout(() => { if (me === run && inside && !document.hidden && heard < t) retry(); }, 4000);
+    }
+    setInterval(check, 6000);
+    async function awake() { try { if (inside && !document.hidden && !lock) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } } catch (e) { lock = null; } }
+    document.addEventListener('visibilitychange', () => { if (document.hidden) return; since = Date.now(); if (dev && !active) open(); else check(); awake(); });
+    window.addEventListener('hashchange', () => { takeCode(); if (scanned && nonce && !inside) pair(scanned); });
+    if (tabs) tabs.onmessage = () => { if (!dev) return; close(); dev = null; R.lesson(null); R.link('start', 'tab'); };
+
+    return {
+      ready() {
+        takeCode();
+        if (!navigator.bluetooth) { R.link('nochrome'); return; }
+        if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) navigator.userAgentData.getHighEntropyValues(['model']).then(v => { if (v.model) name = v.model.slice(0, 30); }, () => {});
+        R.link('start');
+      },
+      send(m) { if (inside) write(m); },
+      buzz() { if (navigator.vibrate) navigator.vibrate(12); },
+      pair, fix: pick
+    };
+  })();
+
+  const $ = (id) => document.getElementById(id);
+  let link = 'searching', lesson = null, st = null, cdEnd = 0, cdKey = '', err = '', covered = '', drawn = '';
+  const live = () => link === 'in' && !!lesson;
+  const send = (c) => { if (!live()) return; N.buzz(); N.send('C' + c); };
+  const btn = (box, text, cmd, cls, off) => { const b = document.createElement('button'); b.textContent = text; if (cls) b.className = cls; b.disabled = !!off; b.addEventListener('click', () => send(cmd)); box.appendChild(b); return b; };
+
+  const COVERS = {
+    perm: ['Allow Bluetooth', 'Android asks once if this app may find and connect to nearby devices. It needs that to reach the computer.', 'Allow'],
+    start: ['Lesson remote', 'Tap Connect. Chrome shows a list: tap the computer in it, then Pair.', 'Connect'],
+    nochrome: ['Open this in Chrome', 'The remote needs Chrome on an Android phone. This browser cannot use Bluetooth.', ''],
+    denied: ['Bluetooth is not allowed', 'Open the app’s settings, choose Permissions, then Nearby devices, then Allow.', 'Open settings'],
+    btoff: ['Bluetooth is off', 'Switch on Bluetooth on this phone.', 'Switch it on'],
+    code: ['Scan the code again', 'On the computer: press 📱 on the lesson and scan the new QR code, or type the number under it here.', 'Connect'],
+    searching: ['Looking for your lesson…', 'A lesson has to be open on the computer. This connects by itself.', 'Start again'],
+    none: ['Connected', 'No lesson is open on the computer. Open one and press 📱 on it once.', '']
+  };
+  const WHY = {
+    badcode: 'That code is not right. Try again.', closed: 'That code is too old. Scan the new one on the computer.',
+    none: 'No computer was picked. Open a lesson, press 📱 on it, then try again.', lost: 'The computer stopped answering.', tab: 'The remote was opened again in another tab.'
+  };
+  function cover(k) { // the full-screen messages; '' shows the remote
+    $('cover').hidden = !k;
+    if (k === covered) { if ($('err')) $('err').textContent = err; return; }
+    covered = k; const c = $('cover'); c.textContent = ''; if (!k) return;
+    const add = (tag, text, id) => { const e = document.createElement(tag); if (text) e.textContent = text; if (id) e.id = id; c.appendChild(e); return e; };
+    const [h, p, b] = COVERS[k]; add('h1', h); add('p', p);
+    const go = () => {
+      if (k !== 'code') { N.fix(k); return; }
+      const v = $('code').value.replace(/\D/g, '');
+      if (v.length !== 6) { err = 'The code has 6 numbers.'; $('err').textContent = err; return; }
+      err = ''; $('err').textContent = 'Connecting…'; N.pair(v);
+    };
+    if (k === 'code') {
+      const i = add('input', '', 'code'); i.inputMode = 'numeric'; i.maxLength = 6; i.autocomplete = 'off'; i.setAttribute('aria-label', 'The 6-number code');
+      i.addEventListener('input', () => { err = ''; $('err').textContent = ''; if (i.value.replace(/\D/g, '').length === 6) go(); });
+      add('div', err, 'err').setAttribute('aria-live', 'polite');
+    }
+    else if (k === 'start') add('div', err, 'err').setAttribute('aria-live', 'polite');
+    if (b) { const g = add('button', b); g.className = 'go'; g.addEventListener('click', go); }
+  }
+
+  function drawList() { // the lesson's tabs, and this tab's tracks
+    const game = st && st.g || [], key = JSON.stringify([lesson.id, lesson.tabs, st ? st.trk : [], game]);
+    if (key !== drawn) {
+      drawn = key; const box = $('list'), top = box.scrollTop; box.textContent = '';
+      const group = (name, list) => { if (!list.length) return; const h = document.createElement('h2'); h.textContent = name; box.appendChild(h); const g = document.createElement('div'); g.className = 'grid'; box.appendChild(g); return g; };
+      if (game.length) { const g = group('Buttons on this page', game); game.forEach((t, i) => btn(g, t, 'g' + i)); }
+      if (st && st.trk.length) { const g = group('Tracks on this page', st.trk); st.trk.forEach((t, i) => { btn(g, '♪ ' + t, 'a' + i).dataset.trk = i; }); }
+      const isX = (t) => /^\W*Extra - /.test(t.l), main = lesson.tabs.filter(t => !isX(t)), extra = lesson.tabs.filter(isX);
+      const fill = (name, list) => { const g = group(name, list); if (g) list.forEach(t => { btn(g, t.l.replace(/Extra - /, ''), 't' + t.i).dataset.tab = t.i; }); };
+      fill('Lesson', main); fill('Extra worksheets', extra);
+      box.scrollTop = top;
+    }
+    let cur = null;
+    $('list').querySelectorAll('[data-tab]').forEach(b => { const on = !!st && +b.dataset.tab === st.t; if (on && !b.classList.contains('on')) cur = b; b.classList.toggle('on', on); });
+    $('list').querySelectorAll('[data-trk]').forEach(b => { const on = !!st && +b.dataset.trk === st.tr; b.classList.toggle('on', on && st.on); });
+    if (cur) cur.scrollIntoView({ block: 'nearest' });
+  }
+  const mmss = (s) => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  function drawBar() {
+    const s = st || { cd: 0, m: '', bk: false, an: 0, z: false, first: true, last: true }, T = $('timer'), M = $('media'), S = $('screen');
+    const tk = String(s.cd);
+    if (cdKey !== tk) {
+      cdKey = tk; T.textContent = '';
+      if (!s.cd) [1, 2, 3, 5, 10].forEach(m => btn(T, m + ' min', 'c' + m));
+      else { const left = btn(T, '', 'cp', s.cd === 3 ? 'hot' : ''); left.id = 'left'; if (s.cd !== 3) btn(T, s.cd === 1 ? '⏸ Pause' : '▶ Go on', 'cp'); btn(T, '⏹ Stop', 'c0'); if (s.cd === 3) left.disabled = true; }
+    }
+    S.textContent = '';
+    M.textContent = ''; M.hidden = !s.m && !s.an;
+    if (s.m) btn(M, s.m === 'y' ? '▶ Video' : s.on ? '⏸ Pause' : '▶ Play', 'p', s.on ? 'on' : '');
+    if (s.m && s.m !== 'y') btn(M, '↺ Again', 'r').setAttribute('aria-label', 'Play from the start');
+    if (s.vb) btn(M, '🎬 Video', 'v');
+    if (s.an) btn(M, s.an === 2 ? 'Hide answers' : 'Answers', 'w', s.an === 2 ? 'on' : '');
+    if (s.im) { btn(S, '−', '-').setAttribute('aria-label', 'Zoom out'); btn(S, '+', '+').setAttribute('aria-label', 'Zoom in'); btn(S, 'Fit', 'f', '', !s.z); }
+    btn(S, s.bk ? 'Show' : 'Blank', 'k', s.bk ? 'on' : '');
+    $('back').disabled = s.first; $('next').disabled = s.last; tick();
+  }
+  function tick() { const e = $('left'); if (e && st) e.textContent = st.cd === 3 ? '⏰ Time!' : '⏳ ' + mmss(st.cd === 1 ? Math.max(0, Math.round((cdEnd - Date.now()) / 1000)) : st.r || 0); }
+  setInterval(tick, 250);
+
+  function draw() {
+    const need = link === 'in' ? (lesson ? '' : 'none') : link === 'searching' ? (lesson ? '' : 'searching') : link; // a short drop keeps the remote on screen
+    cover(need); if (need) return;
+    $('app').classList.toggle('off', !live());
+    $('chip').textContent = live() ? '● Connected' : '○ Reconnecting…'; $('chip').className = live() ? 'ok' : 'wait';
+    $('title').textContent = [lesson.title, lesson.sub].filter(Boolean).join(' · ');
+    const t = st && lesson.tabs.find(x => x.i === st.t);
+    $('now').textContent = st && st.bk ? 'Screen is blank' : t ? t.l : 'Lesson plan'; $('page').textContent = st && st.m && st.nc ? 'For sound: click the lesson once on the computer' : st && st.n > 1 ? 'Page ' + st.p + ' of ' + st.n : '';
+    drawList(); drawBar();
+  }
+  $('next').addEventListener('click', () => send('n')); $('back').addEventListener('click', () => send('b'));
+
+  window.R = {
+    // start | nochrome | searching | code | in (and the app's perm | denied | btoff); why: what went wrong before
+    link(s, why) {
+      link = s; err = !why ? '' : WHY[why] || why;
+      if (s === 'code' && why && $('code')) $('code').value = '';
+      draw();
+    },
+    lesson(j) { lesson = j ? JSON.parse(j) : null; st = null; draw(); },
+    state(j) { st = JSON.parse(j); if (st.cd === 1) cdEnd = Date.now() + (st.r || 0) * 1000; if (lesson) draw(); }
+  };
+  draw(); N.ready();
+})();
+</script>
+</body>
+</html>
