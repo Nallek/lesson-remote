@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Lesson Remote</title>
 <!-- The phone's screen: scanning the QR code on a lesson (📱) opens this page in Chrome on the phone. It talks Bluetooth to
-     Phone Remote.exe on the computer and to nothing else: the rule below lets it fetch nothing and send nothing. No lesson and no name is in it.
+     Phone Remote.exe on the computer and to nothing else: the rule below lets it fetch nothing and send nothing; only sw.js, next to it, fetches this same page, to keep a copy on the phone. No lesson and no name is in it.
      Messages are described at the top of ..\pc\PhoneRemote.cs. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#14171b"><link rel="icon" href="data:,">
 <style>
   :root { --bg: #14171b; --card: #20252b; --line: #353c45; --text: #f2f4f6; --dim: #a9b2bc; --accent: #2f7de1; --good: #4cc38a; --warn: #f0b429; --bad: #e5534b; }
@@ -456,6 +456,7 @@
     state(j) { st = JSON.parse(j); if (st.cd === 1) cdEnd = Date.now() + (st.r || 0) * 1000; if (lesson) draw(); }
   };
   draw(); N.ready();
+  if (navigator.serviceWorker) navigator.serviceWorker.register('sw.js').catch(() => {}); // the phone's own copy, for when the website cannot be reached
 })();
 </script>
 </body>
