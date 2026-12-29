@@ -79,7 +79,7 @@
     const keep = (k, v) => { try { if (v) localStorage.setItem('remote-' + k, v); else localStorage.removeItem('remote-' + k); } catch (e) { /* private tab: the code is needed every time */ } };
     const tabs = window.BroadcastChannel ? new BroadcastChannel('lesson-remote') : null;
     let dev = null, cmd = null, nonce = '', inside = false, active = false, run = 0, parts = [], heard = 0, since = 0, jobs = Promise.resolve(), waiting = 0, again = 0;
-    let trying = null, scanned = '', name = 'Phone', lock = null, asked = 0, took = '', nextMove = null, moving = false, missed = 0, tries = 0, been = false, where = '', story = '', answer = 0; // scanned: the code that came with the QR code, used once
+    let trying = null, scanned = '', name = 'Phone', lock = null, asked = 0, took = '', nextMove = null, moving = false, missed = 0, tries = 0, been = false, where = '', story = '', answer = 0, quiet = kept('quiet') === '1'; // quiet: send without asking for a receipt; scanned: the code that came with the QR code, used once
 
     function takeCode() { const m = /^#(\d{6})$/.exec(location.hash); if (m) { scanned = m[1]; history.replaceState(null, '', location.pathname + location.search); } }
 
@@ -96,7 +96,7 @@
     async function open() {
       const me = ++run; clearTimeout(again); active = true; inside = false; cmd = null; nonce = ''; parts = []; jobs = Promise.resolve(); waiting = 0; nextMove = null; moving = false; missed = 0;
       R.link('searching'); tries++; step(1, 'calling the computer.');
-      setTimeout(() => { if (me === run && !nonce) retry('no answer'); }, 15000);
+      setTimeout(() => { if (me === run && !nonce) retry('no answer'); }, 12000);
       try {
         const g = await dev.gatt.connect(); if (me !== run) return; step(2, 'looking for the remote on it.');
         const s = await g.getPrimaryService(uuid(1)), c = await s.getCharacteristic(uuid(2)), o = await s.getCharacteristic(uuid(3)); if (me !== run) return;
@@ -107,17 +107,18 @@
     }
     function close() { run++; active = inside = false; cmd = null; clearTimeout(again); clearTimeout(answer); try { if (dev) dev.gatt.disconnect(); } catch (e) { /* it was not connected */ } }
     function retry(why) {
-      if (inside) { since = Date.now(); tries = 0; where = 'in use'; }
+      if (inside) { since = Date.now(); tries = 0; where = 'in use'; } else if (nonce || /^step [34]/.test(where)) quiet = !quiet; // connected, but no answer: the other way of sending next time
       story = where + ', ' + String(why || '?').replace(/[^ -~]/g, '').replace(/\.$/, '').slice(0, 90);
       close(); if (document.hidden) return; // tried again when somebody looks
-      if (Date.now() - since > (been ? 40000 : 25000)) { R.lesson(null); R.link('start', 'lost'); R.step('(' + story + ')'); return; }
-      R.link('searching'); again = setTimeout(open, 800);
+      if (Date.now() - since > (been ? 40000 : 32000)) { R.lesson(null); R.link('start', 'lost'); R.step('(' + story + ')'); return; }
+      R.link('searching'); again = setTimeout(open, been ? 1500 : 2500); // sooner, and Android has not really hung up: a jammed connection would be used again
     }
     function lost() { if (active) retry('the connection dropped'); }
+    function say(c, m) { return quiet && c.properties && c.properties.writeWithoutResponse ? c.writeValueWithoutResponse(enc.encode(m)) : c.writeValueWithResponse(enc.encode(m)); }
     function write(m) { // one at a time; a jammed link must not replay old presses
       if (!cmd || waiting > 8) return;
       const c = cmd, me = run; waiting++;
-      jobs = jobs.then(() => me === run ? c.writeValueWithResponse(enc.encode(m)) : null).then(() => { if (me === run) waiting--; }, (e) => { if (me === run) retry('sending: ' + (e.message || e.name)); });
+      jobs = jobs.then(() => me === run ? say(c, m) : null).then(() => { if (me === run) waiting--; }, (e) => { if (me === run) retry('sending: ' + (e.message || e.name)); });
     }
     function move(m) { nextMove = m; if (!moving) flow(); } // pointing: a place that could not go out in time is replaced by the newer one
     function flow() {
@@ -133,7 +134,7 @@
       const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { all.set(p, at); at += p.length; } parts = [];
       const m = dec.decode(all), t = m[0], body = m.slice(1);
       if (t === 'A') { if (body !== nonce) { nonce = body; if (cmd) hello(); } }
-      else if (t === 'O') { if (trying) { keep('id', trying.id); keep('key', trying.key); trying = null; } scanned = ''; inside = been = true; clearTimeout(answer); if (story) write('R' + story + ', in after ' + tries + ' tries'); story = ''; R.step(''); R.link('in'); awake(); }
+      else if (t === 'O') { if (trying) { keep('id', trying.id); keep('key', trying.key); trying = null; } scanned = ''; inside = been = true; clearTimeout(answer); keep('quiet', quiet ? '1' : ''); if (story) write('R' + story + ', in after ' + tries + ' tries'); story = ''; R.step(''); R.link('in'); awake(); }
       else if (t === 'L') R.lesson(body);
       else if (t === 'S') R.state(body);
       else if (t === 'N') R.lesson(null);
@@ -143,7 +144,7 @@
     }
     async function hello() { // who we are: the key from last time, or the code from the QR code
       const me = run, id = trying ? trying.id : kept('id'), key = trying ? trying.key : kept('key'); // trying: a code was sent, but its answer never came
-      if (!key) { if (scanned) pair(scanned); else R.link('code'); return; }
+      if (!key) { if (scanned) pair(scanned); else { write('G'); R.link('code'); } return; } // G: the computer wants to hear something
       step(4, 'asking to be let in.'); expect();
       const k = await crypto.subtle.importKey('raw', unhex(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), proof = hex(await crypto.subtle.sign('HMAC', k, enc.encode(nonce)));
       if (me === run) write('H' + id + ':' + proof);
