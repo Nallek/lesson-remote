@@ -40,7 +40,7 @@
   #cover h1 { font-size: 24px; margin: 0; } #cover p { margin: 0; color: var(--dim); font-size: 17px; max-width: 22em; }
   #cover .go { background: var(--accent); border-color: var(--accent); font-size: 18px; min-width: 200px; min-height: 58px; }
   #code { width: 230px; font: 700 40px/1.2 system-ui; letter-spacing: 6px; text-align: center; color: var(--text); background: var(--card); border: 2px solid var(--line); border-radius: 12px; padding: 10px 4px; }
-  #err { color: #ff8d86; min-height: 22px; font-size: 16px; }
+  #err { color: #ff8d86; min-height: 22px; font-size: 16px; } #step { color: var(--dim); min-height: 40px; font-size: 14px; max-width: 24em; }
   #aim { position: fixed; inset: 0; background: var(--bg); display: grid; grid-template-rows: auto auto 1fr auto; gap: 12px; padding: 16px 14px 14px; touch-action: none; }
   #aimSay { font-size: 21px; font-weight: 600; } #aimWhy { color: var(--dim); font-size: 16px; min-height: 42px; margin-top: 4px; } #aimWhy.bad { color: #ff8d86; }
   #aimBoard { justify-self: center; width: 176px; height: 99px; border: 2px solid var(--line); border-radius: 6px; position: relative; background: var(--card); }
@@ -79,7 +79,7 @@
     const keep = (k, v) => { try { if (v) localStorage.setItem('remote-' + k, v); else localStorage.removeItem('remote-' + k); } catch (e) { /* private tab: the code is needed every time */ } };
     const tabs = window.BroadcastChannel ? new BroadcastChannel('lesson-remote') : null;
     let dev = null, cmd = null, nonce = '', inside = false, active = false, run = 0, parts = [], heard = 0, since = 0, jobs = Promise.resolve(), waiting = 0, again = 0;
-    let trying = null, scanned = '', name = 'Phone', lock = null, asked = 0, took = '', nextMove = null, moving = false, missed = 0; // scanned: the code that came with the QR code, used once
+    let trying = null, scanned = '', name = 'Phone', lock = null, asked = 0, took = '', nextMove = null, moving = false, missed = 0, tries = 0, been = false, where = '', story = '', answer = 0; // scanned: the code that came with the QR code, used once
 
     function takeCode() { const m = /^#(\d{6})$/.exec(location.hash); if (m) { scanned = m[1]; history.replaceState(null, '', location.pathname + location.search); } }
 
@@ -89,39 +89,42 @@
       catch (e) { R.link('start', e.name === 'NotFoundError' ? 'none' : 'Bluetooth said: ' + (e.message || e.name)); return; }
       if (dev !== d) { if (dev) dev.removeEventListener('gattserverdisconnected', lost); dev = d; dev.addEventListener('gattserverdisconnected', lost); }
       if (tabs) tabs.postMessage('mine');
-      since = Date.now(); open();
+      since = Date.now(); tries = 0; been = false; story = ''; open();
     }
+    function step(n, text) { where = 'step ' + n; R.step('Step ' + n + ' of 4: ' + text + (tries > 1 ? ' Try ' + tries + '.' : '') + (story ? ' Before: ' + story + '.' : '')); }
+    function expect() { const me = run; clearTimeout(answer); answer = setTimeout(() => { if (me === run && !inside) retry('no answer'); }, 6000); } // never wait for ever
     async function open() {
       const me = ++run; clearTimeout(again); active = true; inside = false; cmd = null; nonce = ''; parts = []; jobs = Promise.resolve(); waiting = 0; nextMove = null; moving = false; missed = 0;
-      R.link('searching');
-      setTimeout(() => { if (me === run && !nonce) retry(); }, 15000);
+      R.link('searching'); tries++; step(1, 'calling the computer.');
+      setTimeout(() => { if (me === run && !nonce) retry('no answer'); }, 15000);
       try {
-        const g = await dev.gatt.connect(); if (me !== run) return;
+        const g = await dev.gatt.connect(); if (me !== run) return; step(2, 'looking for the remote on it.');
         const s = await g.getPrimaryService(uuid(1)), c = await s.getCharacteristic(uuid(2)), o = await s.getCharacteristic(uuid(3)); if (me !== run) return;
         o.addEventListener('characteristicvaluechanged', (e) => { if (me === run) { const v = e.target.value; piece(new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice()); } });
-        await o.startNotifications(); if (me !== run) return;
+        await o.startNotifications(); if (me !== run) return; if (!nonce) step(3, 'waiting for its first message.');
         cmd = c; if (nonce) hello(); else write('G'); // the computer greets a new phone by itself, but not a second tab
-      } catch (e) { if (me === run) retry(); }
+      } catch (e) { if (me === run) retry(e.message || e.name); }
     }
-    function close() { run++; active = inside = false; cmd = null; clearTimeout(again); try { if (dev) dev.gatt.disconnect(); } catch (e) { /* it was not connected */ } }
-    function retry() {
-      if (inside) since = Date.now();
+    function close() { run++; active = inside = false; cmd = null; clearTimeout(again); clearTimeout(answer); try { if (dev) dev.gatt.disconnect(); } catch (e) { /* it was not connected */ } }
+    function retry(why) {
+      if (inside) { since = Date.now(); tries = 0; where = 'in use'; }
+      story = where + ', ' + String(why || '?').replace(/[^ -~]/g, '').replace(/\.$/, '').slice(0, 90);
       close(); if (document.hidden) return; // tried again when somebody looks
-      if (Date.now() - since > 40000) { R.lesson(null); R.link('start', 'lost'); return; }
+      if (Date.now() - since > (been ? 40000 : 25000)) { R.lesson(null); R.link('start', 'lost'); R.step('(' + story + ')'); return; }
       R.link('searching'); again = setTimeout(open, 800);
     }
-    function lost() { if (active) retry(); }
+    function lost() { if (active) retry('the connection dropped'); }
     function write(m) { // one at a time; a jammed link must not replay old presses
       if (!cmd || waiting > 8) return;
       const c = cmd, me = run; waiting++;
-      jobs = jobs.then(() => me === run ? c.writeValueWithResponse(enc.encode(m)) : null).then(() => { if (me === run) waiting--; }, () => { if (me === run) retry(); });
+      jobs = jobs.then(() => me === run ? c.writeValueWithResponse(enc.encode(m)) : null).then(() => { if (me === run) waiting--; }, (e) => { if (me === run) retry('sending: ' + (e.message || e.name)); });
     }
     function move(m) { nextMove = m; if (!moving) flow(); } // pointing: a place that could not go out in time is replaced by the newer one
     function flow() {
       if (!nextMove || !cmd) { moving = false; return; }
       const c = cmd, me = run, m = nextMove; nextMove = null; moving = true;
       jobs = jobs.then(() => me !== run ? null : c.properties && c.properties.writeWithoutResponse ? c.writeValueWithoutResponse(enc.encode(m)) : c.writeValueWithResponse(enc.encode(m)))
-        .then(() => { if (me === run) { missed = 0; flow(); } }, () => { if (me !== run) return; if (++missed > 20) retry(); else setTimeout(() => { if (me === run) flow(); }, 15); });
+        .then(() => { if (me === run) { missed = 0; flow(); } }, () => { if (me !== run) return; if (++missed > 20) retry('moves did not go out'); else setTimeout(() => { if (me === run) flow(); }, 15); });
     }
     function piece(v) { // first byte: 1 = first piece, 2 = last piece
       if (!v.length) return;
@@ -130,7 +133,7 @@
       const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { all.set(p, at); at += p.length; } parts = [];
       const m = dec.decode(all), t = m[0], body = m.slice(1);
       if (t === 'A') { if (body !== nonce) { nonce = body; if (cmd) hello(); } }
-      else if (t === 'O') { if (trying) { keep('id', trying.id); keep('key', trying.key); trying = null; } scanned = ''; inside = true; R.link('in'); awake(); }
+      else if (t === 'O') { if (trying) { keep('id', trying.id); keep('key', trying.key); trying = null; } scanned = ''; inside = been = true; clearTimeout(answer); if (story) write('R' + story + ', in after ' + tries + ' tries'); story = ''; R.step(''); R.link('in'); awake(); }
       else if (t === 'L') R.lesson(body);
       else if (t === 'S') R.state(body);
       else if (t === 'N') R.lesson(null);
@@ -139,23 +142,26 @@
       else if (t === 'X') refused(body);
     }
     async function hello() { // who we are: the key from last time, or the code from the QR code
-      const me = run, key = kept('key');
+      const me = run, id = trying ? trying.id : kept('id'), key = trying ? trying.key : kept('key'); // trying: a code was sent, but its answer never came
       if (!key) { if (scanned) pair(scanned); else R.link('code'); return; }
+      step(4, 'asking to be let in.'); expect();
       const k = await crypto.subtle.importKey('raw', unhex(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), proof = hex(await crypto.subtle.sign('HMAC', k, enc.encode(nonce)));
-      if (me === run) write('H' + kept('id') + ':' + proof);
+      if (me === run) write('H' + id + ':' + proof);
     }
     function pair(code) {
-      scanned = ''; if (!nonce || !cmd) { scanned = code; return; }
+      scanned = code; if (!nonce || !cmd) return; // kept until the computer has answered
+      step(4, 'showing it the code.'); expect();
       trying = { id: random(8), key: random(16) }; write('P' + code + ':' + trying.id + ':' + trying.key + ':' + name);
     }
     function refused(why) { // a wrong or old code, or the computer has forgotten this phone
-      inside = false; trying = null; keep('id'); keep('key'); R.lesson(null);
-      if (why === 'unknown' && scanned) pair(scanned); else R.link('code', why === 'code' ? 'badcode' : why === 'closed' ? 'closed' : '');
+      clearTimeout(answer); inside = false; trying = null; keep('id'); keep('key'); R.lesson(null);
+      if (why === 'unknown' && scanned) { pair(scanned); return; }
+      scanned = ''; R.link('code', why === 'code' ? 'badcode' : why === 'closed' ? 'closed' : '');
     }
     function check() { // is the computer still answering?
       if (!inside || document.hidden) return;
       const me = run, t = asked = Date.now(); write('?' + took); // and how long the last answer took: the computer logs it
-      setTimeout(() => { if (me === run && inside && !document.hidden && heard < t) retry(); }, 4000);
+      setTimeout(() => { if (me === run && inside && !document.hidden && heard < t) retry('no sign of life'); }, 4000);
     }
     setInterval(check, 6000);
     async function awake() { try { if (inside && !document.hidden && !lock) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } } catch (e) { lock = null; } }
@@ -178,7 +184,7 @@
   })();
 
   const $ = (id) => document.getElementById(id);
-  let link = 'searching', lesson = null, st = null, cdEnd = 0, cdKey = '', err = '', covered = '', drawn = '';
+  let link = 'searching', lesson = null, st = null, cdEnd = 0, cdKey = '', err = '', covered = '', drawn = '', steps = '';
   const live = () => link === 'in' && !!lesson;
   const send = (c) => { if (!live()) return; N.buzz(); N.send('C' + c); };
   const btn = (box, text, cmd, cls, off) => { const b = document.createElement('button'); b.textContent = text; if (cls) b.className = cls; b.disabled = !!off; b.addEventListener('click', () => send(cmd)); box.appendChild(b); return b; };
@@ -215,6 +221,7 @@
       add('div', err, 'err').setAttribute('aria-live', 'polite');
     }
     else if (k === 'start') add('div', err, 'err').setAttribute('aria-live', 'polite');
+    if (k === 'start' || k === 'searching') add('div', steps, 'step'); // for when it goes wrong: how far it got
     if (b) { const g = add('button', b); g.className = 'go'; g.addEventListener('click', go); }
   }
 
@@ -405,7 +412,9 @@
   })();
 
   window.R = {
-    board(m) { Aim.board(m); },    // start | nochrome | searching | code | in (and the app's perm | denied | btoff); why: what went wrong before
+    board(m) { Aim.board(m); },
+    step(s) { steps = s; if ($('step')) $('step').textContent = s; },
+    // start | nochrome | searching | code | in (and the app's perm | denied | btoff); why: what went wrong before
     link(s, why) {
       link = s; err = !why ? '' : WHY[why] || why;
       if (s === 'code' && why && $('code')) $('code').value = '';
