@@ -30,12 +30,13 @@
   .grid button { text-align: left; font-size: 15px; line-height: 1.2; min-height: 54px; overflow-wrap: anywhere; }
   .grid button.on, .sec button.on { background: var(--accent); border-color: var(--accent); }
   .sec { display: flex; gap: 8px; margin-bottom: 8px; } .sec button { min-height: 58px; } .sec .what { flex: 1; text-align: left; font-size: 17px; line-height: 1.2; overflow-wrap: anywhere; } .sec .play { flex: none; width: 64px; font-size: 22px; padding: 0; color: var(--good); } .sec .play.on { color: var(--text); }
+  .nums { display: flex; gap: 6px; margin: 0 0 10px; } .nums button { flex: 1 1 0; min-width: 0; padding: 0; min-height: 48px; font-size: 18px; } .nums button.on { background: var(--good); border-color: var(--good); }
   #bar { border-top: 1px solid var(--line); padding: 8px 12px 12px; display: grid; gap: 8px; }
   .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
   .row button { padding: 6px 4px; font-size: 15px; }
   .row button.on { background: var(--accent); border-color: var(--accent); } .row button.hot { background: var(--bad); border-color: var(--bad); }
   #nav { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
-  #nav button { min-height: 92px; font-size: 20px; } #next { font-size: 28px; font-weight: 700; background: var(--accent); border-color: var(--accent); }
+  #nav button { min-height: 92px; font-size: 20px; } #next { font-size: 28px; font-weight: 700; background: var(--accent); border-color: var(--accent); } #next.small { font-size: 22px; }
   #app.off #list, #app.off #bar { opacity: .4; }
   #cover { position: fixed; inset: 0; background: var(--bg); display: grid; place-content: center; justify-items: center; gap: 16px; padding: 28px; text-align: center; }
   #cover h1 { font-size: 24px; margin: 0; } #cover p { margin: 0; color: var(--dim); font-size: 17px; max-width: 22em; }
@@ -104,7 +105,7 @@
         const g = await dev.gatt.connect(); if (me !== run) return; step(2, 'looking for the remote on it.', 9000);
         const s = await g.getPrimaryService(uuid(1)), c = await s.getCharacteristic(uuid(2)), o = await s.getCharacteristic(uuid(3)); if (me !== run) return;
         const reads = way === 'r' && o.properties && o.properties.read; if (!reads) way = 'n';
-        step(3, (reads ? 'asking who is there.' : 'listening to it.') + (tries === 1 ? ' This can take half a minute.' : ''), tries === 1 ? 33000 : 6000); // the first answer took 25 to 35 s on the Pixel, and hanging up does not end the connection: wait for it
+        step(3, (reads ? 'asking who is there.' : 'listening to it.') + (tries === 1 ? ' This can take half a minute.' : ''), 6000); // waiting 33 s the first time was tried on 2026-12-29: 45 s in all, slower than asking again
         if (!reads) {
           o.addEventListener('characteristicvaluechanged', (e) => { if (me === run) piece(bytes(e.target.value)); });
           await o.startNotifications(); if (me !== run) return;
@@ -244,7 +245,7 @@
   }
 
   function drawList() { // what this tab can do, then the lesson's tabs
-    const game = st && st.g || [], sec = st && st.sec || [], pg = st && st.pg || [], key = JSON.stringify([lesson.id, lesson.tabs, st ? st.trk : [], game, sec, pg]);
+    const game = st && st.g || [], sec = st && st.sec || [], rd = st && st.rd || [], key = JSON.stringify([lesson.id, lesson.tabs, st ? st.trk : [], game, sec, rd]);
     if (key !== drawn) {
       drawn = key; const box = $('list'), top = box.scrollTop; box.textContent = '';
       const group = (name, list) => { if (!list.length) return; const h = document.createElement('h2'); h.textContent = name; box.appendChild(h); const g = document.createElement('div'); g.className = 'grid'; box.appendChild(g); return g; };
@@ -256,9 +257,12 @@
           s.slice(2).forEach(k => { const p = btn(r, '▶', 'a' + k, 'play'); p.dataset.trk = p.dataset.sec = k; p.setAttribute('aria-label', 'Play ' + s[0]); });
         });
       }
-      if (pg.length) { // half a page at a time, laid out like the open book
-        const g = group('Part of a page', pg); if (pg.length === 1) g.style.gridTemplateColumns = '1fr';
-        [['t', ' top'], ['b', ' bottom']].forEach(([c, name]) => pg.forEach(p => { btn(g, 'p.' + p + name, 'q' + p + c).dataset.fs = 'q' + p + c; }));
+      if (rd.length) { // a reading passage: its paragraphs, and the sentences of the one on the board
+        const h = document.createElement('h2'); h.textContent = 'Read sentence by sentence'; box.appendChild(h);
+        rd.forEach((p, i) => {
+          const r = document.createElement('div'); r.className = 'sec'; box.appendChild(r); btn(r, (i + 1) + '. ' + p[1] + '…', 'e' + i + '.0', 'what').dataset.par = i;
+          const m = document.createElement('div'); m.className = 'nums'; m.dataset.of = i; m.hidden = true; box.appendChild(m); for (let q = 1; q <= p[0]; q++) { const b = btn(m, q, 'e' + i + '.' + q); b.dataset.sen = i + '.' + q; b.setAttribute('aria-label', 'Sentence ' + q); }
+        });
       }
       if (st && st.trk.length) { const g = group('Tracks on this page', st.trk); st.trk.forEach((t, i) => { btn(g, '♪ ' + t, 'a' + i).dataset.trk = i; }); }
       const isX = (t) => /^\W*Extra - /.test(t.l), main = lesson.tabs.filter(t => !isX(t)), extra = lesson.tabs.filter(isX);
@@ -270,10 +274,15 @@
     $('list').querySelectorAll('[data-tab]').forEach(b => { const on = !!st && +b.dataset.tab === st.t; if (on && !b.classList.contains('on')) cur = b; b.classList.toggle('on', on); });
     $('list').querySelectorAll('[data-trk]').forEach(b => { const on = !!st && +b.dataset.trk === st.tr && st.on; b.classList.toggle('on', on); if (b.dataset.sec) b.textContent = on ? '⏸' : '▶'; });
     $('list').querySelectorAll('[data-fs]').forEach(b => b.classList.toggle('on', !!st && b.dataset.fs === st.fs));
+    const at = reading(), par = at && $('list').querySelector('[data-par="' + at[0] + '"]'), fresh = par && !par.classList.contains('on');
+    $('list').querySelectorAll('[data-par]').forEach(b => b.classList.toggle('on', b === par)); $('list').querySelectorAll('[data-of]').forEach(m => { m.hidden = !at || +m.dataset.of !== at[0]; });
+    $('list').querySelectorAll('[data-sen]').forEach(b => b.classList.toggle('on', !!at && b.dataset.sen === at[0] + '.' + at[1]));
     const moved = !!st && st.t !== tabAt; if (st) tabAt = st.t;
-    if (moved && (sec.length || pg.length || game.length)) $('list').scrollTop = 0; // this tab's own buttons are at the top
+    if (moved && (sec.length || game.length)) $('list').scrollTop = 0; // this tab's own buttons are at the top
+    else if (fresh) (par.parentNode.nextSibling || par).scrollIntoView({ block: 'nearest' });
     else if (cur) cur.scrollIntoView({ block: 'nearest' });
   }
+  function reading() { const m = st && /^e(\d+)\.(\d+)$/.exec(st.fs || ''); return m && (st.rd || [])[+m[1]] ? [+m[1], +m[2]] : null; } // which paragraph and sentence are on the board
   const mmss = (s) => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
   function drawBar() {
     const s = st || { cd: 0, m: '', bk: false, an: 0, z: false, first: true, last: true }, T = $('timer'), M = $('media'), S = $('screen');
@@ -292,7 +301,8 @@
     if (s.im) { btn(S, '−', '-').setAttribute('aria-label', 'Zoom out'); btn(S, '+', '+').setAttribute('aria-label', 'Zoom in'); btn(S, s.fs ? 'Whole' : 'Fit', 'f', '', !s.z); }
     btn(S, s.bk ? 'Show' : 'Blank', 'k', s.bk ? 'on' : '');
     if (N.move) { const b = document.createElement('button'); b.textContent = '🎯 Point'; b.addEventListener('click', () => { if (live()) Aim.start(); }); S.appendChild(b); }
-    $('back').disabled = s.first; $('next').disabled = s.last; tick();
+    const at = reading(), end = at && at[0] === st.rd.length - 1 && at[1] === st.rd[at[0]][0]; // while reading, the big buttons go from sentence to sentence
+    $('next').textContent = end ? 'Done ✓' : at ? 'Next sentence ▶' : 'Next ▶'; $('next').classList.toggle('small', !!at); $('back').disabled = at ? !at[0] && !at[1] : s.first; $('next').disabled = at ? false : s.last; tick();
   }
   function tick() { const e = $('left'); if (e && st) e.textContent = st.cd === 3 ? '⏰ Time!' : '⏳ ' + mmss(st.cd === 1 ? Math.max(0, Math.round((cdEnd - Date.now()) / 1000)) : st.r || 0); }
   setInterval(tick, 250);
@@ -305,10 +315,10 @@
     $('chip').textContent = live() ? '● Connected' : '○ Reconnecting…'; $('chip').className = live() ? 'ok' : 'wait';
     $('title').textContent = [lesson.title, lesson.sub].filter(Boolean).join(' · ');
     const t = st && lesson.tabs.find(x => x.i === st.t);
-    $('now').textContent = st && st.bk ? 'Screen is blank' : t ? t.l : 'Lesson plan'; $('page').textContent = st && st.m && st.nc ? 'For sound: click the lesson once on the computer' : st && st.n > 1 ? 'Page ' + st.p + ' of ' + st.n : '';
+    $('now').textContent = st && st.bk ? 'Screen is blank' : t ? t.l : 'Lesson plan'; const at = reading(); $('page').textContent = at ? 'Paragraph ' + (at[0] + 1) + ' of ' + st.rd.length + (at[1] ? ' · sentence ' + at[1] + ' of ' + st.rd[at[0]][0] : '') : st && st.m && st.nc ? 'For sound: click the lesson once on the computer' : st && st.n > 1 ? 'Page ' + st.p + ' of ' + st.n : '';
     drawList(); drawBar();
   }
-  $('next').addEventListener('click', () => send('n')); $('back').addEventListener('click', () => send('b'));
+  $('next').addEventListener('click', () => send(reading() ? 'e+' : 'n')); $('back').addEventListener('click', () => send(reading() ? 'e-' : 'b'));
 
   // ---------- pointing ----------
   // The motion sensors say which way the top of the phone points. From four corners aimed at from one place follows, exactly, which spot of
