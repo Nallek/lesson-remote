@@ -41,6 +41,12 @@
   #cover .go { background: var(--accent); border-color: var(--accent); font-size: 18px; min-width: 200px; min-height: 58px; }
   #code { width: 230px; font: 700 40px/1.2 system-ui; letter-spacing: 6px; text-align: center; color: var(--text); background: var(--card); border: 2px solid var(--line); border-radius: 12px; padding: 10px 4px; }
   #err { color: #ff8d86; min-height: 22px; font-size: 16px; }
+  #aim { position: fixed; inset: 0; background: var(--bg); display: grid; grid-template-rows: auto auto 1fr auto; gap: 12px; padding: 16px 14px 14px; touch-action: none; }
+  #aimSay { font-size: 21px; font-weight: 600; } #aimWhy { color: var(--dim); font-size: 16px; min-height: 42px; margin-top: 4px; } #aimWhy.bad { color: #ff8d86; }
+  #aimBoard { justify-self: center; width: 176px; height: 99px; border: 2px solid var(--line); border-radius: 6px; position: relative; background: var(--card); }
+  #aimBoard i { position: absolute; width: 18px; height: 18px; margin: -9px; border-radius: 50%; background: var(--bad); border: 3px solid #fff; }
+  #aimPad { font-size: 30px; font-weight: 700; background: var(--accent); border-color: var(--accent); border-radius: 20px; touch-action: none; } #aimPad:active { background: var(--accent); } #aimPad.down { background: var(--good); border-color: var(--good); }
+  #aimPad { grid-row: 3; } #aim .row { grid-row: 4; } #aim .row button { min-height: 58px; } /* the pad stays big when the little board is hidden */
 </style>
 </head>
 <body>
@@ -55,6 +61,12 @@
   </div>
 </div>
 <div id="cover"></div>
+<div id="aim" hidden>
+  <div><div id="aimSay"></div><div id="aimWhy" aria-live="polite"></div></div>
+  <div id="aimBoard"><i></i></div>
+  <button id="aimPad"></button>
+  <div class="row"><button id="aimZero">Fix the zero</button><button id="aimAgain">Set up again</button><button id="aimScreen">Other screen</button><button id="aimEnd">Done</button></div>
+</div>
 <script>
 (function () {
   'use strict';
@@ -67,7 +79,7 @@
     const keep = (k, v) => { try { if (v) localStorage.setItem('remote-' + k, v); else localStorage.removeItem('remote-' + k); } catch (e) { /* private tab: the code is needed every time */ } };
     const tabs = window.BroadcastChannel ? new BroadcastChannel('lesson-remote') : null;
     let dev = null, cmd = null, nonce = '', inside = false, active = false, run = 0, parts = [], heard = 0, since = 0, jobs = Promise.resolve(), waiting = 0, again = 0;
-    let trying = null, scanned = '', name = 'Phone', lock = null, asked = 0, took = ''; // scanned: the code that came with the QR code, used once
+    let trying = null, scanned = '', name = 'Phone', lock = null, asked = 0, took = '', nextMove = null, moving = false, missed = 0; // scanned: the code that came with the QR code, used once
 
     function takeCode() { const m = /^#(\d{6})$/.exec(location.hash); if (m) { scanned = m[1]; history.replaceState(null, '', location.pathname + location.search); } }
 
@@ -80,7 +92,7 @@
       since = Date.now(); open();
     }
     async function open() {
-      const me = ++run; clearTimeout(again); active = true; inside = false; cmd = null; nonce = ''; parts = []; jobs = Promise.resolve(); waiting = 0;
+      const me = ++run; clearTimeout(again); active = true; inside = false; cmd = null; nonce = ''; parts = []; jobs = Promise.resolve(); waiting = 0; nextMove = null; moving = false; missed = 0;
       R.link('searching');
       setTimeout(() => { if (me === run && !nonce) retry(); }, 15000);
       try {
@@ -104,6 +116,13 @@
       const c = cmd, me = run; waiting++;
       jobs = jobs.then(() => me === run ? c.writeValueWithResponse(enc.encode(m)) : null).then(() => { if (me === run) waiting--; }, () => { if (me === run) retry(); });
     }
+    function move(m) { nextMove = m; if (!moving) flow(); } // pointing: a place that could not go out in time is replaced by the newer one
+    function flow() {
+      if (!nextMove || !cmd) { moving = false; return; }
+      const c = cmd, me = run, m = nextMove; nextMove = null; moving = true;
+      jobs = jobs.then(() => me !== run ? null : c.properties && c.properties.writeWithoutResponse ? c.writeValueWithoutResponse(enc.encode(m)) : c.writeValueWithResponse(enc.encode(m)))
+        .then(() => { if (me === run) { missed = 0; flow(); } }, () => { if (me !== run) return; if (++missed > 20) retry(); else setTimeout(() => { if (me === run) flow(); }, 15); });
+    }
     function piece(v) { // first byte: 1 = first piece, 2 = last piece
       if (!v.length) return;
       heard = Date.now(); if (v[0] & 1) parts = [];
@@ -115,6 +134,7 @@
       else if (t === 'L') R.lesson(body);
       else if (t === 'S') R.state(body);
       else if (t === 'N') R.lesson(null);
+      else if (t === 'T') R.board(body);
       else if (t === '!') took = Math.min(9999, Date.now() - asked);
       else if (t === 'X') refused(body);
     }
@@ -152,6 +172,7 @@
       },
       send(m) { if (inside) write(m); },
       buzz() { if (navigator.vibrate) navigator.vibrate(12); },
+      raw(m) { if (inside) write(m); }, move(m) { if (inside) move(m); }, keep, kept,
       pair, fix: pick
     };
   })();
@@ -231,6 +252,7 @@
     if (s.an) btn(M, s.an === 2 ? 'Hide answers' : 'Answers', 'w', s.an === 2 ? 'on' : '');
     if (s.im) { btn(S, '−', '-').setAttribute('aria-label', 'Zoom out'); btn(S, '+', '+').setAttribute('aria-label', 'Zoom in'); btn(S, 'Fit', 'f', '', !s.z); }
     btn(S, s.bk ? 'Show' : 'Blank', 'k', s.bk ? 'on' : '');
+    if (N.move) { const b = document.createElement('button'); b.textContent = '🎯 Point'; b.addEventListener('click', () => { if (live()) Aim.start(); }); S.appendChild(b); }
     $('back').disabled = s.first; $('next').disabled = s.last; tick();
   }
   function tick() { const e = $('left'); if (e && st) e.textContent = st.cd === 3 ? '⏰ Time!' : '⏳ ' + mmss(st.cd === 1 ? Math.max(0, Math.round((cdEnd - Date.now()) / 1000)) : st.r || 0); }
@@ -238,7 +260,8 @@
 
   function draw() {
     const need = link === 'in' ? (lesson ? '' : 'none') : link === 'searching' ? (lesson ? '' : 'searching') : link; // a short drop keeps the remote on screen
-    cover(need); if (need) return;
+    cover(need); if (need) { Aim.stop(); return; }
+    Aim.link(live());
     $('app').classList.toggle('off', !live());
     $('chip').textContent = live() ? '● Connected' : '○ Reconnecting…'; $('chip').className = live() ? 'ok' : 'wait';
     $('title').textContent = [lesson.title, lesson.sub].filter(Boolean).join(' · ');
@@ -248,8 +271,141 @@
   }
   $('next').addEventListener('click', () => send('n')); $('back').addEventListener('click', () => send('b'));
 
+  // ---------- pointing ----------
+  // The motion sensors say which way the top of the phone points. From four corners aimed at from one place follows, exactly, which spot of
+  // the board every direction hits (a board seen from one point: a 3x3 table). "Fix the zero" turns that table back when the sensors have
+  // crept or the person has moved. Turning the phone around its own long side changes nothing.
+  const Sum = {
+    spots: [[.08, .12], [.92, .12], [.92, .88], [.08, .88]], // the targets the computer draws (Spots in PhoneRemote.cs)
+    times: (a, b) => { const r = []; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) r.push(a[i * 3] * b[j] + a[i * 3 + 1] * b[j + 3] + a[i * 3 + 2] * b[j + 6]); return r; },
+    on: (m, v) => [0, 3, 6].map(i => m[i] * v[0] + m[i + 1] * v[1] + m[i + 2] * v[2]),
+    back(m) { const [a, b, c, d, e, f, g, h, i] = m, k = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g); return Math.abs(k) < 1e-12 ? null : [e * i - f * h, c * h - b * i, b * f - c * e, f * g - d * i, a * i - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d].map(x => x / k); },
+    unit: (v) => { const l = Math.hypot(v[0], v[1], v[2]); return v.map(x => x / l); },
+    deg: (a, b) => Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))) * 180 / Math.PI,
+    from4(p) { // the table that takes (1,0,0) (0,1,0) (0,0,1) (1,1,1) to four places
+      const m = [p[0][0], p[1][0], p[2][0], p[0][1], p[1][1], p[2][1], p[0][2], p[1][2], p[2][2]], inv = Sum.back(m); if (!inv) return null;
+      const k = Sum.on(inv, p[3]); return m.map((x, i) => x * k[i % 3]);
+    },
+    table(dirs) { // four directions -> the table, or null when they cannot be four corners of a board
+      const a = Sum.from4(dirs), b = Sum.from4(Sum.spots.map(s => [s[0], s[1], 1])), ai = a && Sum.back(a); if (!ai) return null;
+      let h = Sum.times(b, ai); const size = Math.hypot(...h); h = h.map(x => x / size);
+      const w = dirs.map(d => Sum.on(h, d)[2]); if (w.every(x => x < 0)) h = h.map(x => -x); else if (!w.every(x => x > 0)) return null;
+      const wide = Math.min(Sum.deg(dirs[0], dirs[1]), Sum.deg(dirs[3], dirs[2])), high = Math.min(Sum.deg(dirs[0], dirs[3]), Sum.deg(dirs[1], dirs[2]));
+      const mid = Sum.middle(h); if (!mid || wide < 4 || high < 2 || wide > 150 || Sum.on(h, mid)[2] <= 0) return null;
+      return dirs[0][2] > dirs[3][2] && dirs[1][2] > dirs[2][2] ? h : null; // the top is higher than the bottom
+    },
+    place(h, d) { const s = Sum.on(h, d); return s[2] < 1e-4 ? null : [s[0] / s[2], s[1] / s[2]]; },
+    middle(h) { const i = Sum.back(h); if (!i) return null; const d = Sum.unit(Sum.on(i, [.5, .5, 1])); return Sum.on(h, d)[2] > 0 ? d : d.map(x => -x); },
+    zero(now, want) { // the turn that brings "now" to "want": sideways around the upright line, then up or down
+      const an = Math.atan2(now[1], now[0]), aw = Math.atan2(want[1], want[0]), up = Math.asin(want[2]) - Math.asin(now[2]), c = Math.cos, s = Math.sin;
+      const z = (t) => [c(t), -s(t), 0, s(t), c(t), 0, 0, 0, 1], y = [c(up), 0, -s(up), 0, 1, 0, s(up), 0, c(up)];
+      return Sum.times(z(aw), Sum.times(y, z(-an)));
+    },
+    ofTurn: (q) => { const [x, y, z, w] = q; return [2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x)]; }, // where the phone's top points, from its turn
+    ofAngles: (a, b) => { const k = Math.PI / 180; return [-Math.sin(a * k) * Math.cos(b * k), Math.cos(a * k) * Math.cos(b * k), Math.sin(b * k)]; },
+    calm(low, push, dcut) { // One Euro filter: calm when the hand is still, quick when it moves
+      let p = null, v = [0, 0], at = 0;
+      return (n, t) => {
+        if (!p || t - at > 250) { p = n.slice(); v = [0, 0]; at = t; return p.slice(); }
+        const dt = (t - at) / 1000; if (dt <= 0) return p.slice(); at = t;
+        const part = (f) => { const r = 2 * Math.PI * f * dt; return r / (r + 1); };
+        for (let i = 0; i < 2; i++) v[i] += part(dcut) * ((n[i] - p[i]) / dt - v[i]);
+        const k = part(low + push * Math.hypot(v[0] * 1.78, v[1])); for (let i = 0; i < 2; i++) p[i] += k * (n[i] - p[i]);
+        return p.slice();
+      };
+    }
+  };
+  const Aim = (function () {
+    const FOUR = ['top left', 'top right', 'bottom right', 'bottom left'];
+    let step = '', got = [], table = null, turn = null, past = [], places = [], calm = null, sensor = null, waitFor = 0, screens = 1, sent = '', held = null, fallback = false, lastAt = 0;
+    const now = () => performance.now(), far = (a, b) => Math.hypot((a[0] - b[0]) * 1.78, a[1] - b[1]), num = (p) => p.map(x => Math.max(0, Math.min(9999, Math.round(x * 9999)))).join(',');
+    try { const h = JSON.parse(N.kept ? N.kept('aim') || 'null' : 'null'); if (Array.isArray(h) && h.length === 9 && h.every(Number.isFinite)) table = h; } catch (e) { table = null; }
+
+    function say(text, why, bad) { $('aimSay').textContent = text; $('aimWhy').textContent = why || ''; $('aimWhy').className = bad ? 'bad' : ''; }
+    function show(why) { // why: what went wrong with the last tap
+      const i = Number(step), play = step === 'play';
+      if (i) say('Aim at the ' + FOUR[i - 1] + ' target, then tap', why || (i === 1 ? 'Stand where you will play. Point the top of the phone at the red target on the board, like a TV remote.' : 'Stay in the same place. ' + (5 - i) + (i === 4 ? ' target left.' : ' targets left.')), !!why);
+      else if (step === 'zero') say('Aim at the target in the middle, then tap', why || 'This fixes the zero.', !!why);
+      else if (play) say('Point at the board', 'Tap to click. Hold and move to drag.');
+      $('aimBoard').hidden = play; const s = i ? Sum.spots[i - 1] : [.5, .5], dot = $('aimBoard').firstElementChild; dot.style.left = s[0] * 100 + '%'; dot.style.top = s[1] * 100 + '%';
+      $('aimPad').textContent = play ? 'Click' : step ? 'Tap here' : 'Wait…'; $('aimPad').disabled = !step;
+      $('aimZero').hidden = !play; $('aimAgain').hidden = !step || i === 1; $('aimScreen').hidden = play || screens < 2;
+    }
+    function go(s, why) { step = String(s); held = null; places = []; sent = ''; calm = null; if (step !== 'play') N.raw('T' + (step === 'zero' ? 5 : step)); else N.raw('T0'); show(why); }
+
+    // ---------- the sensors ----------
+    function feel(d) { // about 60 times a second
+      const t = now(); past.push({ t, d }); while (past.length > 60) past.shift(); lastAt = t;
+      if (!step && waitFor) { clearTimeout(waitFor); waitFor = 0; go(table ? 'zero' : 1); }
+      if (step !== 'play' || !table) return;
+      const p = Sum.place(table, turn ? Sum.on(turn, d) : d); if (!p) return; // away from the board
+      if (!calm) calm = Sum.calm(1.1, 11, 5);
+      const c = calm([Math.max(-.4, Math.min(1.4, p[0])), Math.max(-.4, Math.min(1.4, p[1]))], t); places.push({ t, p: c }); while (places.length > 60) places.shift();
+      if (held) { if (!held.drag && far(c, held.from) > .045) held.drag = true; if (!held.drag) { if (t - held.told > 500) { held.told = t; N.move('M' + num(held.at)); } return; } }
+      const m = 'M' + num(c); if (m !== sent || (held && t - held.told > 500)) { sent = m; if (held) held.told = t; N.move(m); }
+    }
+    function wake() {
+      sleep(); past = []; fallback = false;
+      const angles = () => { if (fallback) return; fallback = true; window.addEventListener('deviceorientation', tilt); };
+      try {
+        sensor = new RelativeOrientationSensor({ frequency: 60, referenceFrame: 'device' });
+        sensor.addEventListener('reading', () => { if (sensor && sensor.quaternion) feel(Sum.ofTurn(sensor.quaternion)); });
+        sensor.addEventListener('error', angles); sensor.start();
+      } catch (e) { angles(); }
+      setTimeout(() => { if (!$('aim').hidden && !past.length) angles(); }, 1200);
+    }
+    const tilt = (e) => { if (e.alpha != null && e.beta != null) feel(Sum.ofAngles(e.alpha, e.beta)); };
+    function sleep() { if (sensor) { try { sensor.stop(); } catch (e) { /* it never started */ } sensor = null; } window.removeEventListener('deviceorientation', tilt); }
+    function aimed() { // where the phone pointed just before the finger pushed it, and how still it was
+      const t = now(), l = past.filter(s => s.t > t - 320 && s.t < t - 50); if (l.length < 5) return null;
+      const d = Sum.unit(l.reduce((a, s) => a.map((x, i) => x + s.d[i]), [0, 0, 0])); return { d, shake: Math.max(...l.map(s => Sum.deg(s.d, d))) };
+    }
+
+    // ---------- the finger ----------
+    function press() {
+      if (!step) return;
+      if (step === 'play') { const t = now(), before = places.filter(s => s.t < t - 60).pop() || places[places.length - 1]; if (!before || t - before.t > 400) return; held = { at: before.p, from: places[places.length - 1].p, drag: false, told: t }; $('aimPad').classList.add('down'); N.raw('D' + num(held.at)); return; }
+      const a = aimed(); if (!a) { show('The phone’s motion sensors are not answering. Move the phone a little and try again.'); return; }
+      if (a.shake > 2.5) { show('The phone moved. Hold it still, then tap.'); return; }
+      N.buzz();
+      if (step === 'zero') {
+        const want = Sum.middle(table), off = want && Math.abs(Math.asin(want[2]) - Math.asin(a.d[2])) * 180 / Math.PI;
+        if (!want) { go(1); return; }
+        if (off > 25) { show('That was far too high or too low. Aim at the middle target, or press Set up again.'); return; }
+        turn = Sum.zero(a.d, want); go('play'); return;
+      }
+      got.push(a.d); if (got.length < 4) { go(got.length + 1); return; }
+      const h = Sum.table(got); got = [];
+      if (!h) { go(1, 'Those four did not make a board. Let’s do them again.'); return; }
+      table = h; turn = null; N.keep('aim', JSON.stringify(h)); go('play');
+    }
+    function release() { if (!held) return; const t = now(), p = held.drag ? (places.filter(s => s.t < t - 40).pop() || places[places.length - 1]).p : held.at; held = null; sent = ''; $('aimPad').classList.remove('down'); N.raw('U' + num(p)); }
+
+    async function full(on) { // the phone must not turn its screen while it is waved about
+      try { if (on) { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation.lock('portrait'); } else if (document.fullscreenElement) await document.exitFullscreen(); } catch (e) { /* it works without */ }
+    }
+    function start() {
+      step = ''; got = []; turn = null; held = null; $('aim').hidden = false; full(true); say('One moment…', ''); show(); wake();
+      clearTimeout(waitFor); waitFor = setTimeout(() => { waitFor = 0; if (!step) say('No motion sensors', 'Chrome does not get this phone’s motion sensors. In Chrome: ⋮, Settings, Site settings, Motion sensors, Allow.', true); }, 4000);
+    }
+    function stop() { if ($('aim').hidden) return; release(); N.raw('E'); clearTimeout(waitFor); waitFor = 0; sleep(); step = ''; $('aim').hidden = true; full(false); }
+    const pad = $('aimPad');
+    pad.addEventListener('pointerdown', (e) => { e.preventDefault(); try { pad.setPointerCapture(e.pointerId); } catch (x) { /* a made-up finger in a test */ } press(); });
+    ['pointerup', 'pointercancel'].forEach(n => pad.addEventListener(n, release)); pad.addEventListener('contextmenu', (e) => e.preventDefault());
+    $('aimZero').addEventListener('click', () => go('zero')); $('aimEnd').addEventListener('click', stop);
+    $('aimAgain').addEventListener('click', () => { got = []; go(1); });
+    $('aimScreen').addEventListener('click', () => { got = []; step = '1'; N.raw('TS'); show(); });
+    let was = true;
+    document.addEventListener('visibilitychange', () => { if ($('aim').hidden) return; if (document.hidden) { release(); N.raw('E'); sleep(); } else start(); }); // the sensors slept: the zero is gone
+    return {
+      start, stop,
+      board(m) { const f = m.split(':'); screens = +f[1] || 1; if (step) $('aimScreen').hidden = step === 'play' || screens < 2; },
+      link(on) { if (on === was) return; was = on; if ($('aim').hidden) return; held = null; $('aimPad').classList.remove('down'); if (!on) say('Reconnecting…', 'Pointing goes on as soon as the computer answers.'); else if (step) go(step === 'play' ? 'play' : step); }
+    };
+  })();
+
   window.R = {
-    // start | nochrome | searching | code | in (and the app's perm | denied | btoff); why: what went wrong before
+    board(m) { Aim.board(m); },    // start | nochrome | searching | code | in (and the app's perm | denied | btoff); why: what went wrong before
     link(s, why) {
       link = s; err = !why ? '' : WHY[why] || why;
       if (s === 'code' && why && $('code')) $('code').value = '';
