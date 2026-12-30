@@ -7,8 +7,8 @@
 <!-- The phone's screen: scanning the QR code on a lesson (📱) opens this page in Chrome on the phone. It talks Bluetooth to
      Phone Remote.exe on the computer and to nothing else: the rule below lets it fetch nothing and send nothing; only sw.js, next to it, fetches this same page, to keep a copy on the phone. No lesson and no name is in it.
      Messages are described at the top of ..\pc\PhoneRemote.cs. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; worker-src 'self'; base-uri 'none'; form-action 'none'">
-<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#14171b"><link rel="icon" href="data:,">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#14171b"><link rel="icon" href="data:,"><link rel="manifest" href="manifest.webmanifest">
 <style>
   :root { --bg: #14171b; --card: #20252b; --line: #353c45; --text: #f2f4f6; --dim: #a9b2bc; --accent: #2f7de1; --good: #4cc38a; --warn: #f0b429; --bad: #e5534b; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -46,6 +46,7 @@
   #nav { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; }
   #nav button { border: 0; border-radius: 18px; min-height: 92px; font-size: 19px; display: flex; align-items: center; justify-content: center; gap: 6px; } #next { font-size: 27px !important; font-weight: 700; background: var(--accent); } #next.small { font-size: 22px !important; } #next svg { width: 30px; height: 30px; stroke-width: 2.600; }
   #app.off #list, #app.off #bar, #app.off #strip { opacity: .4; }
+  #cover .quiet { background: none; border: 0; color: var(--dim); font-size: 16px; min-height: 48px; margin-top: 4px; }
   #sheet { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; } #shade { position: absolute; inset: 0; background: rgba(0, 0, 0, .55); }
   #card { position: relative; background: var(--bg); border-radius: 20px 20px 0 0; max-height: 86%; display: flex; flex-direction: column; box-shadow: 0 -1px 0 var(--line); } #cardTop { display: flex; align-items: center; padding: 6px 6px 2px 18px; } #cardName { flex: 1; min-width: 0; color: var(--dim); font-size: 14px; }
   #cardIn { overflow-y: auto; padding: 4px 14px 22px; } #cardIn .row button { border: 0; min-height: 56px; font-size: 18px; } #cardIn .row small { color: var(--dim); font-size: 13px; }
@@ -107,18 +108,39 @@
     const keep = (k, v) => { try { if (v) localStorage.setItem('remote-' + k, v); else localStorage.removeItem('remote-' + k); } catch (e) { /* private tab: the code is needed every time */ } };
     const tabs = window.BroadcastChannel ? new BroadcastChannel('lesson-remote') : null;
     let dev = null, cmd = null, nonce = '', inside = false, active = false, run = 0, parts = [], heard = 0, since = 0, jobs = Promise.resolve(), waiting = 0, again = 0;
-    let trying = null, scanned = '', name = 'Phone', lock = null, asked = 0, took = '', nextMove = null, moving = false, missed = 0, tries = 0, been = false, where = '', story = '', last = '', answer = 0, got = false, stepAt = 0, movedAt = 0, poll = null, pause = 0, playing = false, held = [], keying = false, way = kept('way') || 'r'; // way: r = ask for news (read), n = listen (notifications: Chrome on the Pixel mostly hangs there, 2026-12-29); got: the lesson came, or word that there is none; scanned: the code that came with the QR code, used once
+    let trying = null, scanned = '', name = 'Phone', lock = null, asked = 0, took = '', nextMove = null, moving = false, missed = 0, tries = 0, been = false, where = '', story = '', last = '', answer = 0, got = false, stepAt = 0, movedAt = 0, ear = null, ears = [], auto = false, lesson = false, poll = null, pause = 0, playing = false, held = [], keying = false, way = kept('way') || 'r'; // way: r = ask for news (read), n = listen (notifications: Chrome on the Pixel mostly hangs there, 2026-12-29); got: the lesson came, or word that there is none; scanned: the code that came with the QR code, used once
 
     function takeCode() { const m = /^#(\d{6})$/.exec(location.hash); if (m) { scanned = m[1]; history.replaceState(null, '', location.pathname + location.search); } }
 
     async function pick() { // Chrome only shows its list after a tap
       let d;
       try { d = await navigator.bluetooth.requestDevice({ filters: [{ services: [uuid(1)] }] }); }
-      catch (e) { R.link('start', e.name === 'NotFoundError' ? 'none' : 'Bluetooth said: ' + (e.message || e.name)); return; }
+      catch (e) { if (ears.length || active) return; R.link('start', e.name === 'NotFoundError' ? 'none' : 'Bluetooth said: ' + (e.message || e.name)); return; }
+      auto = false; take(d);
+    }
+    function take(d) {
+      deaf(); ears = [];
       if (dev !== d) { if (dev) dev.removeEventListener('gattserverdisconnected', lost); dev = d; dev.addEventListener('gattserverdisconnected', lost); }
       if (tabs) tabs.postMessage('mine');
       since = Date.now(); tries = 0; been = false; story = last = ''; open();
     }
+    // The computer from last time, without a tap. Chrome only tells which one that was when its setting "Use the new permissions backend for Web
+    // Bluetooth" is on (off by default, 2026-12); without it getDevices does not exist, and Connect and the list are needed once each time the app was closed.
+    const remembers = !!(navigator.bluetooth && navigator.bluetooth.getDevices);
+    async function known() {
+      let l = []; try { l = remembers ? await navigator.bluetooth.getDevices() : []; } catch (e) { /* it has no list */ }
+      if (dev || !l.length) return; auto = true;
+      if (l[0].watchAdvertisements) listen(l); else take(l[l.length - 1]);
+    }
+    function listen(l, why) { // waits until one of them is heard, however long that takes, as long as somebody looks at this page
+      deaf(); ears = l; if (document.hidden) return;
+      const stop = ear = new AbortController(); R.link('searching', why); R.step('');
+      l.forEach(d => {
+        d.addEventListener('advertisementreceived', () => { if (!stop.signal.aborted) take(d); }, { signal: stop.signal });
+        d.watchAdvertisements({ signal: stop.signal }).catch(() => { if (!stop.signal.aborted && l.length === 1) take(d); }); // cannot listen: just call it
+      });
+    }
+    function deaf() { if (ear) { ear.abort(); ear = null; } }
     function step(n, text, ms) { // and never wait for ever: a step that takes too long is tried again
       where = 'step ' + n + (n > 2 ? way : ''); stepAt = Date.now(); R.step('Step ' + n + ' of 4: ' + text + (tries > 1 ? ' Try ' + tries + '.' : '') + (last ? ' Before: ' + last + '.' : ''));
       const me = run; clearTimeout(answer); answer = setTimeout(() => { if (me === run && !inside) retry('no answer'); }, ms);
@@ -151,11 +173,12 @@
     function close() { run++; active = inside = false; cmd = null; clearTimeout(again); clearTimeout(answer); try { if (dev) dev.gatt.disconnect(); } catch (e) { /* it was not connected */ } }
     function retry(why) {
       if (inside) { since = Date.now(); tries = 0; story = ''; where = 'in use'; }
-      last = where + ', ' + String(why || '?').replace(/[^ -~]/g, '').replace(/\.$/, '').slice(0, 90) + ' (' + Math.round((Date.now() - stepAt) / 1000) + ' s)'; story = (story ? story + '; ' : '') + last;
+      last = where + ', ' + String(why || '?').replace(/[^ -~]/g, '').replace(/\.$/, '').slice(0, 90) + ' (' + Math.round((Date.now() - stepAt) / 1000) + ' s)'; story = ((story ? story + '; ' : '') + last).slice(-300);
       if (/^step [34]/.test(where)) way = way === 'r' ? 'n' : 'r'; // connected, but no answer: the other way next time
       close(); if (document.hidden) return; // tried again when somebody looks
-      if (Date.now() - since > 60000) { R.lesson(null); R.link('start', 'lost'); R.step('(' + last + ')'); return; }
-      R.link('searching'); again = setTimeout(open, been ? 1500 : 2500); // sooner, and Android has not really hung up: a jammed connection would be used again
+      const slow = Date.now() - since > 60000; if (slow) R.lesson(null); // it goes on, calmly: the computer may only be off until the next lesson
+      if (slow && dev.watchAdvertisements) { listen([dev], 'slow'); return; }
+      R.link('searching', slow ? 'slow' : ''); again = setTimeout(open, slow ? 8000 : been ? 1500 : 2500); // sooner, and Android has not really hung up: a jammed connection would be used again
     }
     function lost() { if (active) retry('the connection dropped'); }
     function write(m) { // one at a time; a jammed link must not replay old presses
@@ -187,10 +210,10 @@
       const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { all.set(p, at); at += p.length; } parts = [];
       const m = dec.decode(all), t = m[0], body = m.slice(1);
       if (t === 'A') { if (body !== nonce) { nonce = body; if (cmd) hello(); } }
-      else if (t === 'O') { if (trying) { keep('id', trying.id); keep('key', trying.key); trying = null; } scanned = ''; inside = been = true; clearTimeout(answer); got = false; [3000, 7000, 12000].forEach(ms => { const me = run; setTimeout(() => { if (me === run && inside && !got) write('W'); }, ms); }); keep('way', way); write('R' + (story ? story.slice(-100) + '; ' : '') + 'in by ' + (way === 'r' ? 'reading' : 'listening') + ', try ' + tries + ', ' + Math.round((Date.now() - since) / 1000) + ' s'); story = last = ''; R.step(''); R.link('in'); awake(); }
-      else if (t === 'L') { try { JSON.parse(body); } catch (e) { return; } got = true; R.lesson(body); } // a piece was lost: asked for again
+      else if (t === 'O') { if (trying) { keep('id', trying.id); keep('key', trying.key); trying = null; } scanned = ''; inside = been = true; clearTimeout(answer); got = false; [3000, 7000, 12000].forEach(ms => { const me = run; setTimeout(() => { if (me === run && inside && !got) write('W'); }, ms); }); keep('way', way); write('R' + (story ? story.slice(-100) + '; ' : '') + 'in by ' + (way === 'r' ? 'reading' : 'listening') + ', try ' + tries + ', ' + Math.round((Date.now() - since) / 1000) + ' s' + (auto ? ', without a tap' : '')); story = last = ''; R.step(''); R.link('in'); awake(); }
+      else if (t === 'L') { try { JSON.parse(body); } catch (e) { return; } got = lesson = true; awake(); R.lesson(body); } // a piece was lost: asked for again
       else if (t === 'S') R.state(body);
-      else if (t === 'N') { got = true; R.lesson(null); }
+      else if (t === 'N') { got = true; lesson = false; if (lock) lock.release().catch(() => {}); R.lesson(null); } // no lesson: the phone may go to sleep
       else if (t === 'T') R.board(body);
       else if (t === 'K') R.pad();
       else if (t === 'J') R.wall(body);
@@ -220,22 +243,22 @@
       setTimeout(() => { if (me === run && inside && !document.hidden && heard < t) retry('no sign of life'); }, 4000);
     }
     setInterval(check, 6000);
-    async function awake() { try { if (inside && !document.hidden && !lock) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } } catch (e) { lock = null; } }
-    document.addEventListener('visibilitychange', () => { if (document.hidden) return; since = Date.now(); if (dev && !active) open(); else check(); awake(); });
+    async function awake() { try { if (inside && lesson && !document.hidden && !lock) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } } catch (e) { lock = null; } }
+    document.addEventListener('visibilitychange', () => { if (document.hidden) { deaf(); return; } since = Date.now(); if (ears.length) listen(ears); else if (!dev) known(); else if (!active) open(); else check(); awake(); });
     window.addEventListener('hashchange', () => { takeCode(); if (scanned && nonce && !inside) pair(scanned); });
-    if (tabs) tabs.onmessage = () => { if (!dev) return; close(); dev = null; R.lesson(null); R.link('start', 'tab'); };
+    if (tabs) tabs.onmessage = () => { deaf(); ears = []; if (!dev) return; close(); dev = null; R.lesson(null); R.link('start', 'tab'); };
 
     return {
       ready() {
         takeCode();
         if (!navigator.bluetooth) { R.link('nochrome'); return; }
         if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) navigator.userAgentData.getHighEntropyValues(['model']).then(v => { if (v.model) name = v.model.slice(0, 30); }, () => {});
-        R.link('start');
+        R.link('start'); known();
       },
       send(m) { if (inside) write(m); },
       buzz() { if (navigator.vibrate) navigator.vibrate(12); },
       raw(m) { if (inside) write(m); }, move(m) { if (inside) move(m); }, keys(m) { if (inside) keys(m); }, keep, kept,
-      pair, fix: pick
+      pair, fix: pick, remembers
     };
   })();
 
@@ -252,13 +275,19 @@
     denied: ['Bluetooth is not allowed', 'Open the app’s settings, choose Permissions, then Nearby devices, then Allow.', 'Open settings'],
     btoff: ['Bluetooth is off', 'Switch on Bluetooth on this phone.', 'Switch it on'],
     code: ['Scan the code again', 'On the computer: press 📱 on the lesson and scan the new QR code, or type the number under it here.', 'Connect'],
-    searching: ['Looking for your lesson…', 'A lesson has to be open on the computer. This connects by itself.', 'Start again'],
+    searching: ['Looking for your lesson…', 'A lesson has to be open on the computer. This connects by itself.', 'Pick the computer'],
+    skip: ['Connect by itself', 'Chrome can remember the computer, but only after a setting is switched on, once. Tap Copy, paste it in Chrome’s address bar, choose Enabled, then Relaunch. After that, connect one more time.', 'Copy'],
     none: ['Connected', 'No lesson is open on the computer. Open one and press 📱 on it once.', '']
   };
   const WHY = {
     badcode: 'That code is not right. Try again.', closed: 'That code is too old. Scan the new one on the computer.',
+    slow: 'Nothing yet. Is the Lesson Planner open on the computer?',
     none: 'No computer was picked. Open a lesson, press 📱 on it, then try again.', lost: 'The computer stopped answering.', tab: 'The remote was opened again in another tab.'
   };
+  let install = null, aside = ''; // install: Chrome's offer to put this page on the phone as an app; there is none when it is already in, or when Chrome cannot
+  const offer = (e) => { install = e; if (covered === 'start') covered = '-'; draw(); };
+  const putIn = () => { const e = install; offer(null); e.prompt(); };
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); offer(e); }); window.addEventListener('appinstalled', () => offer(null));
   function cover(k) { // the full-screen messages; '' shows the remote
     $('cover').hidden = !k;
     if (k === covered) { if ($('err')) $('err').textContent = err; return; }
@@ -266,6 +295,7 @@
     const add = (tag, text, id) => { const e = document.createElement(tag); if (text) e.textContent = text; if (id) e.id = id; c.appendChild(e); return e; };
     const [h, p, b] = COVERS[k]; add('h1', h); add('p', p);
     const go = () => {
+      if (k === 'skip') { navigator.clipboard.writeText('chrome://flags/#enable-web-bluetooth-new-permissions-backend').then(() => { c.querySelector('.go').textContent = 'Copied'; }, () => {}); return; }
       if (k !== 'code') { N.fix(k); return; }
       const v = $('code').value.replace(/\D/g, '');
       if (v.length !== 6) { err = 'The code has 6 numbers.'; $('err').textContent = err; return; }
@@ -276,9 +306,13 @@
       i.addEventListener('input', () => { err = ''; $('err').textContent = ''; if (i.value.replace(/\D/g, '').length === 6) go(); });
       add('div', err, 'err').setAttribute('aria-live', 'polite');
     }
-    else if (k === 'start') add('div', err, 'err').setAttribute('aria-live', 'polite');
+    else if (k === 'start' || k === 'searching') add('div', err, 'err').setAttribute('aria-live', 'polite');
     if (k === 'start' || k === 'searching') add('div', steps, 'step'); // for when it goes wrong: how far it got
     if (b) { const g = add('button', b); g.className = 'go'; g.addEventListener('click', go); }
+    const quiet = (text, f) => { const g = add('button', text); g.className = 'quiet'; g.addEventListener('click', f); };
+    if (k === 'start' && install) quiet('Install as an app', putIn);
+    if (k === 'start' && N.remembers === false) quiet('Connect by itself from now on', () => { aside = 'skip'; draw(); });
+    if (k === 'skip') quiet('Back', () => { aside = ''; draw(); });
   }
 
   // ---------- the remote's own screen (2026-12-30: made calmer, with fewer buttons) ----------
@@ -387,6 +421,7 @@
       $('cardName').textContent = 'More'; el(c, 'h2', '', 'Timer, minutes'); let r = el(c, 'div', 'row'); [1, 2, 3, 5, 10].forEach(m => { const b = btn(r, m, 'c' + m); b.setAttribute('aria-label', m + ' minutes'); b.addEventListener('click', shut); });
       if (st.im) { el(c, 'h2', '', 'Zoom'); r = el(c, 'div', 'row'); btn(r, '−', '-').setAttribute('aria-label', 'Zoom out'); btn(r, '+', '+').setAttribute('aria-label', 'Zoom in'); btn(r, 'Whole page', 'f'); }
       el(c, 'h2', '', 'Use the phone as'); phoneAs(el(c, 'div', 'row'));
+      if (install) { const b = el(c, 'button', 'fold', 'Install as an app'); b.addEventListener('click', () => { shut(); putIn(); }); }
     }
     if (!(history.state && history.state.sheet)) history.pushState({ sheet: 1 }, ''); // so the phone's own back gesture closes the sheet and not the remote
   }
@@ -414,7 +449,7 @@
   setInterval(tick, 250);
 
   function draw() {
-    const need = link === 'in' ? (lesson ? '' : 'none') : link === 'searching' ? (lesson ? '' : 'searching') : link; // a short drop keeps the remote on screen
+    const need = link === 'in' ? (lesson ? '' : 'none') : link === 'searching' ? (lesson ? '' : 'searching') : link === 'start' && aside ? aside : link; // a short drop keeps the remote on screen
     cover(need); if (need) { shut(); Aim.stop(); Pad.stop(); return; }
     Aim.link(live()); Pad.link(live());
     $('app').classList.toggle('off', !live()); $('chip').className = live() ? '' : 'wait'; $('chip').title = live() ? 'Connected' : 'Reconnecting';
